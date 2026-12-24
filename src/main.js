@@ -24,6 +24,8 @@ import { createHeart } from "./heart.js";
 import { createSnow, createDust } from "./snow.js";
 import { createTown } from "./town.js";
 import { createBackdrop, createMirror } from "./stage.js";
+import { createPhotoOrbit } from "./orbit.js";
+import { PHOTOS } from "./photos.js";
 
 /* ————— 基础 ————— */
 
@@ -380,6 +382,9 @@ scene.add(dust.points);
 // 雪夜小镇：环抱树脚的夜色小屋（成树收尾时淡入，之后常驻；小屋可点亮）
 const town = createTown({ tier: lowEnd ? 0.35 : 1, pixelRatio: px, camera });
 scene.add(town.group);
+// 3D 环绕照片画廊：成树后绕树轴缓缓公转，点击可放大查看原图
+const photoOrbit = createPhotoOrbit({ tree: TREE, photos: PHOTOS, renderer });
+scene.add(photoOrbit.group);
 frameScene();
 syncViewport();
 new ResizeObserver(frameScene).observe(frame);
@@ -549,6 +554,8 @@ canvas.addEventListener("pointerup", e => {
   tapDown = null;
   if (held > 450 || moved > 8) return;
   const nx = (e.clientX / innerWidth) * 2 - 1, ny = -(e.clientY / innerHeight) * 2 + 1;
+  // 优先拾取环绕照片：点中弹出高清大图预览
+  if (photoOrbit.hit(nx, ny, camera) >= 0) { music.chime(); return; }
   // 点到圣诞树：一圈金粉亮起回应（星散状态下树已经是星河，不响应）；点到小屋：整栋亮灯 + 风铃；
   // 点到夜空：放一朵烟花
   if (galaxyT < .5 && treeHit(nx, ny) >= 0) { music.chimeNote(treeChime++ % 5); treeFxT0 = T; return; }
@@ -763,6 +770,7 @@ function updateScene(T) {
   snow.update(T, smoothstep(PHASE.ribbon.start + 1.5, PHASE.heart.start + 2.5, T));
   dust.update(T);
   town.update(T);   // 小镇在成树收尾时亮起，之后作为树后的远景常驻
+  photoOrbit.update(T, camera, galaxyT);   // 3D 照片围绕树轴公转，与视角及星散状态联动
   backdrop.update(T);   // 夜空的极光随时间流动，环绕时随轨道相机轻轻视差
   /* 星散期间收起树上的实心配件（上面的 update 们每帧会重置可见性，覆写必须放在它们之后） */
   if (galaxyT > .01) {
