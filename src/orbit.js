@@ -1,10 +1,9 @@
-// 3D 照片环绕画廊：真正置于 Three.js 场景中，以圣诞树树轴为圆心错落公转，
-// 支持真实前后景深、随镜头拖拽同步、开场成树后优雅浮现，以及点击放大查看原图。
+// 3D 照片环绕画廊：真正置于 Three.js 场景中，以圣诞树树轴 (0, y, tree.z) 为绝对圆心，
+// 5 张照片等距对称分布在同一水平圆环上缓慢公转，卡片始终与镜头平行保持端正，点击可放大查看原图。
 
 import * as THREE from "three";
 import { clamp01, easeOutBack, smoothstep } from "./lib.js";
 import { PHASE } from "./timeline.js";
-import { envelope } from "./tree.js";
 
 const TAU = Math.PI * 2;
 
@@ -174,13 +173,13 @@ export function createPhotoOrbit({ tree, photos, renderer }) {
   const maxAniso = renderer?.capabilities?.getMaxAnisotropy?.() || 4;
   const lightbox = createLightbox(photos);
 
-  // 卡片尺寸：在终场机位下清晰精致，不遮挡树尖爱心与树干礼物
-  const CARD_W = 0.92;
-  const CARD_H = 1.15;
+  // 卡片尺寸与对称圆环轨道：以圣诞树树轴为绝对圆心，等距、等半径、居中高度环绕
+  const CARD_W = 0.90;
+  const CARD_H = 1.12;
+  const ORBIT_RADIUS = 2.68;
+  const ORBIT_Y = tree.y0 + tree.h * 0.40;
   const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
 
-  // 五张照片在树身中下部到中上部优雅错落分布，半径顺应树冠锥度外扩
-  const HEIGHT_FRACS = [0.24, 0.44, 0.60, 0.34, 0.52];
   const cards = photos.map((src, i) => {
     const tex = createCardTexture(src, maxAniso);
     const mat = new THREE.MeshBasicMaterial({
@@ -197,25 +196,20 @@ export function createPhotoOrbit({ tree, photos, renderer }) {
     mesh.userData.photoIndex = i;
     group.add(mesh);
 
-    const f = HEIGHT_FRACS[i % HEIGHT_FRACS.length];
-    const baseY = tree.y0 + tree.h * f;
-    // 紧贴树冠发光丝带外缘一圈，既有包围感又不穿模
-    const baseR = envelope(tree, f) + 1.05;
-    const baseAngle = (i / photos.length) * TAU + 0.35;
-    // 成树收尾到丝带展开期间依次浮现
-    const birthT = PHASE.form.end - 0.55 + i * 0.28;
+    // 5 张照片严格 72° 等距分布，对称环绕树身
+    const baseAngle = (i / photos.length) * TAU + Math.PI * 0.5;
+    const birthT = PHASE.form.end - 0.55 + i * 0.25;
 
-    return { mesh, mat, baseY, baseR, baseAngle, birthT, index: i };
+    return { mesh, mat, baseAngle, birthT, index: i };
   });
 
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const camSpace = new THREE.Vector3();
   const treeCenterCam = new THREE.Vector3();
-  const treeCenterWorld = new THREE.Vector3(0, tree.y0 + tree.h * 0.45, tree.z);
+  const treeCenterWorld = new THREE.Vector3(0, ORBIT_Y, tree.z);
 
   function update(T, camera, galaxyT = 0) {
-    // 成树前完全隐藏，不打扰开场礼物盒与螺旋星尘演出
     const showStart = PHASE.form.end - 0.6;
     if (T < showStart) {
       group.visible = false;
@@ -223,7 +217,6 @@ export function createPhotoOrbit({ tree, photos, renderer }) {
     }
     group.visible = true;
 
-    // 树心在相机空间的深度，用来判断每张卡片当前在树前还是树后
     treeCenterCam.copy(treeCenterWorld).applyMatrix4(camera.matrixWorldInverse);
     const treeZ = treeCenterCam.z;
 
@@ -235,30 +228,29 @@ export function createPhotoOrbit({ tree, photos, renderer }) {
       }
       c.mesh.visible = true;
 
-      // 约 28 秒环绕圣诞树一整圈，叠加轻微上下呼吸浮动
+      // 以圣诞树中心轴 (0, ORBIT_Y, tree.z) 为绝对圆心，匀速对称公转（约 28 秒一圈）
       const angle = c.baseAngle + T * 0.22;
-      const radius = c.baseR + galaxyT * 1.85;
-      const bob = Math.sin(T * 1.15 + c.index * 1.45) * 0.14;
+      const radius = ORBIT_RADIUS + galaxyT * 1.85;
+      const bob = Math.sin(T * 1.1 + c.index * (TAU / cards.length)) * 0.08;
 
       const x = Math.cos(angle) * radius;
       const z = tree.z + Math.sin(angle) * radius;
-      const y = c.baseY + bob - galaxyT * 0.35;
+      const y = ORBIT_Y + bob - galaxyT * 0.3;
 
       c.mesh.position.set(x, y, z);
 
-      // 始终正对当前 3D 相机，并带一点点优雅的俏皮摇摆
-      c.mesh.lookAt(camera.position);
-      c.mesh.rotateZ(Math.sin(T * 0.75 + c.index * 1.3) * 0.045);
+      // 与镜头平面严格平行，确保每张照片在任何视角下都横平竖直、端正不歪斜
+      c.mesh.quaternion.copy(camera.quaternion);
 
-      // 计算前后景深：在树前清晰通透（亮度压在 0.84 避免 Bloom 过曝），转到树后自然柔暗
+      // 计算前后景深：在树前清晰通透，转到树后自然柔暗
       camSpace.copy(c.mesh.position).applyMatrix4(camera.matrixWorldInverse);
-      const frontness = smoothstep(-2.4, 2.4, camSpace.z - treeZ);
-      const scale = easeOutBack(appear) * (0.86 + frontness * 0.18);
+      const frontness = smoothstep(-ORBIT_RADIUS, ORBIT_RADIUS, camSpace.z - treeZ);
+      const scale = easeOutBack(appear) * (0.88 + frontness * 0.16);
       c.mesh.scale.setScalar(Math.max(scale, 0.001));
 
-      const shade = 0.46 + frontness * 0.38;
+      const shade = 0.48 + frontness * 0.36;
       c.mat.color.setRGB(shade, shade, shade);
-      c.mat.opacity = smoothstep(0, 0.6, appear) * (0.64 + frontness * 0.36);
+      c.mat.opacity = smoothstep(0, 0.6, appear) * (0.65 + frontness * 0.35);
     }
   }
 

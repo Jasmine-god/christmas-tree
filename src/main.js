@@ -770,7 +770,6 @@ function updateScene(T) {
   snow.update(T, smoothstep(PHASE.ribbon.start + 1.5, PHASE.heart.start + 2.5, T));
   dust.update(T);
   town.update(T);   // 小镇在成树收尾时亮起，之后作为树后的远景常驻
-  photoOrbit.update(T, camera, galaxyT);   // 3D 照片围绕树轴公转，与视角及星散状态联动
   backdrop.update(T);   // 夜空的极光随时间流动，环绕时随轨道相机轻轻视差
   /* 星散期间收起树上的实心配件（上面的 update 们每帧会重置可见性，覆写必须放在它们之后） */
   if (galaxyT > .01) {
@@ -840,6 +839,7 @@ function renderFrame() {
 
   updateScene(T);
   updateCamera(T);
+  photoOrbit.update(T, camera, galaxyT);   // 在相机位姿更新后同步，确保照片始终与镜头严格平行零延迟
   post.render();
   clip.tick();   // 短片弹层开着时合成 720×1280 预览（录制中即录制源）
 }
